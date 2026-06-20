@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenCode Go Stats Checker</title>
+  <meta name="description" content="Paste deine `opencode stats --models` Ausgabe und sieh, was dieselben Tokens mit Claude oder GPT-5 gekostet hätten." />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <script type="module" src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <h1 class="brand">
+        <span class="brand-mark">OC</span>
+        <span>opencode-go stats checker</span>
+      </h1>
+      <p class="tagline">Was würden deine OpenCode Go Tokens bei Claude oder GPT-5 kosten?</p>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ─── Input ─────────────────────────────────────────────── -->
+    <section class="card input-card">
+      <div class="card-head">
+        <h2>1. Stats einfügen</h2>
+        <div class="input-actions">
+          <button id="sample-btn" class="btn btn-ghost" type="button">Beispiel laden</button>
+          <button id="clear-btn"  class="btn btn-ghost" type="button">Leeren</button>
+        </div>
+      </div>
+      <p class="hint">
+        Führe <code>opencode stats --models</code> aus und paste die komplette Ausgabe hier rein.
+        Alles bleibt in deinem Browser — es wird nichts an einen Server geschickt.
+      </p>
+      <textarea id="stats-input" rows="14" spellcheck="false"
+        placeholder="opencode stats --models …"></textarea>
+      <div class="input-foot">
+        <span class="kbd-hint"><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> zum Analysieren</span>
+        <button id="analyze-btn" class="btn btn-primary" type="button">Analysieren</button>
+      </div>
+      <div id="error-box" class="error-box hidden">
+        <strong>Fehler:</strong> <span id="error-text"></span>
+      </div>
+    </section>
+
+    <!-- ─── Empty state ───────────────────────────────────────── -->
+    <section id="empty-state" class="empty-state">
+      <div class="empty-icon">📊</div>
+      <p>Stats einfügen oder <button id="empty-sample-btn" class="btn-link" type="button">das Beispiel laden</button>, um zu sehen wie's aussieht.</p>
+    </section>
+
+    <!-- ─── Results ───────────────────────────────────────────── -->
+    <section id="results" class="results hidden">
+
+      <!-- Headline / savings highlight -->
+      <div class="card headline-card">
+        <div class="headline-main">
+          <div class="headline-label">Du hast gespart</div>
+          <div class="headline-savings-row">
+            <span id="headline-savings" class="headline-savings">$0.00</span>
+            <span id="headline-pct" class="headline-pct">0% gespart</span>
+          </div>
+          <div class="headline-vs"><span id="headline-vs-model">vs. —</span></div>
+          <div class="headline-detail">
+            <span>Go: <strong id="headline-go-cost">$0.00</strong></span>
+            <span>Vergleich: <strong id="headline-comparison-cost">$0.00</strong></span>
+          </div>
+        </div>
+        <div class="headline-side">
+          <div class="headline-side-label">Fairester Vergleich (geringste Ersparnis)</div>
+          <div><strong id="headline-worst-vs-model">—</strong></div>
+          <div><span id="headline-worst-pct">0%</span> · <span id="headline-worst-abs">$0.00</span> gespart</div>
+        </div>
+      </div>
+
+      <!-- Warnings -->
+      <div id="warnings-box" class="warnings hidden">
+        <strong>Hinweise:</strong>
+        <ul id="warnings-list"></ul>
+      </div>
+
+      <!-- Overview -->
+      <div class="card overview-card">
+        <h2 class="card-title">Überblick</h2>
+        <div class="overview-grid">
+          <div class="ov"><span class="ov-label">Sessions</span><span id="ov-sessions" class="ov-val">0</span></div>
+          <div class="ov"><span class="ov-label">Nachrichten</span><span id="ov-messages" class="ov-val">0</span></div>
+          <div class="ov"><span class="ov-label">Tage</span><span id="ov-days" class="ov-val">0</span></div>
+          <div class="ov"><span class="ov-label">Input</span><span id="ov-input" class="ov-val">0</span></div>
+          <div class="ov"><span class="ov-label">Output</span><span id="ov-output" class="ov-val">0</span></div>
+          <div class="ov"><span class="ov-label">Cache Read</span><span id="ov-cache-read" class="ov-val">0</span></div>
+          <div class="ov"><span class="ov-label">Cache Write</span><span id="ov-cache-write" class="ov-val">0</span></div>
+          <div class="ov ov-cost"><span class="ov-label">Go Kosten</span><span id="ov-go-cost" class="ov-val">$0.00</span></div>
+        </div>
+      </div>
+
+      <!-- Savings comparison table -->
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Kostenvergleich</h2>
+          <button id="copy-btn" class="btn btn-ghost" type="button" disabled>Resultat kopieren</button>
+        </div>
+        <p class="hint">Hypothetische Kosten für dieselben Tokens (Input + Output + Cache Read + Cache Write).</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Modell</th>
+                <th class="num">hypothetisch</th>
+                <th class="num">Go (reported)</th>
+                <th class="num">Ersparnis</th>
+                <th class="num">Ersparnis %</th>
+              </tr>
+            </thead>
+            <tbody id="savings-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Comparison bar chart -->
+      <div class="card chart-card">
+        <h2 class="card-title">Kosten im Vergleich</h2>
+        <div class="chart-wrap"><canvas id="chart-comparison"></canvas></div>
+      </div>
+
+      <!-- Go model breakdown -->
+      <div class="card">
+        <h2 class="card-title">Go-Modell-Aufschlüsselung</h2>
+        <p class="hint">Pro genutztes Go-Modell: Tokens, reported Go-Kosten und hypothetische Kosten je Vergleichsmodell.</p>
+        <div class="table-wrap">
+          <table class="data-table breakdown-table">
+            <thead>
+              <tr>
+                <th>Modell</th>
+                <th class="num">Msgs</th>
+                <th class="num">Input</th>
+                <th class="num">Output</th>
+                <th class="num">Cache R</th>
+                <th class="num">Cache W</th>
+                <th class="num">Go cost</th>
+                <th id="breakdown-cmp-head" colspan="3"></th>
+              </tr>
+            </thead>
+            <tbody id="breakdown-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Two charts side by side -->
+      <div class="chart-grid">
+        <div class="card chart-card">
+          <h2 class="card-title">Go-Kostenverteilung</h2>
+          <div class="chart-wrap"><canvas id="chart-breakdown"></canvas></div>
+        </div>
+        <div class="card chart-card">
+          <h2 class="card-title">Tokens pro Modell (MTok)</h2>
+          <div class="chart-wrap"><canvas id="chart-tokensplit"></canvas></div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>
+        Preise Stand <span id="pricing-as-of">—</span> ·
+        Vergleichsmodelle: Claude Sonnet 4.6, Claude Opus 4.8, GPT-5.5 ·
+        Alle Berechnungen passieren lokal im Browser.
+      </p>
+      <p class="footer-sub">
+        Inoffizielles Community-Tool. Nicht von OpenCode/Anomaly oder den Modell-Anbietern betreibt.
+      </p>
+    </div>
+  </footer>
+</body>
+</html>
